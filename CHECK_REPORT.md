@@ -1,25 +1,122 @@
-# 直播源检查报告（多源守护）
+# 直播源自动检查报告（多源守护）
 
-- 检查时间：2026-12-12 10:55 CST
+- 检查时间：2026-12-12 13:41:17 CST
 - 频道数：141
-- 线路数：381（平均 2.7 条/频道）
-- ≥2源频道：101 / 141（其余 40 个为区县级地方台，各源无对应频道）
-- 自动换线：开启（多源守护）
-- 备源池：1551 条唯一线路（Guovin 最新 + fanmingming + imDazui）
+- 线路数：381（修复前可用 236）
+- ≥2源频道：101 / 141
+- 自动换线：开启
+- 备源池：上游刷新成功：新增 0 条（池 1551 条）
 
-## 线路数分布
+## 本次变更
 
-- 1 条源：40 个频道（客观无更多对应源）
-- 2 条源：27 个频道
-- 3 条源：9 个频道
-- 4 条源：65 个频道
+- ~CCTV-1 换线 http://39.135.129.167/hwottcdn.ln.chinam -> http://38.75.136.137:98/gslb/dsdqbv/cctv
+- ~CCTV-1 换线 http://39.135.129.164/PLTV/88888888/224/ -> http://74.91.26.218:82/live/cctv1hd.m3u8
+- ~CCTV-2 换线 http://39.135.129.167/hwottcdn.ln.chinam -> http://198.204.228.26/live/cctv2hd.m3u8
+- ~CCTV-2 换线 http://39.135.129.163/hwottcdn.ln.chinam -> http://192.151.150.154/live/cctv2hd.m3u8
+- ~CCTV-3 换线 http://129.226.107.225/zycfcdn.gdwlcloud -> http://69.30.245.50/live/cctv3.m3u8
+- ~CCTV-4 换线 http://39.135.129.163/hwottcdn.ln.chinam -> http://74.91.26.218:82/live/cctv4hd.m3u8
+- ~CCTV-5+ 换线 http://39.135.129.165/hwottcdn.ln.chinam -> http://223.78.65.165:9901/tsfile/live/00
+- ~CCTV-5+ 换线 http://39.135.129.162/PLTV/88888888/224/ -> http://120.76.248.139/live/bfgd/42000002
+- ~CCTV-6 换线 http://39.135.129.164/PLTV/88888888/224/ -> http://69.30.245.50/live/cctv6.m3u8
+- ~CCTV-6 换线 http://129.226.107.225/zycfcdn.gdwlcloud -> http://198.204.240.250:82/live/cctv6.m3u
+- ~CCTV-7 换线 http://39.135.129.165/hwottcdn.ln.chinam -> http://63.141.230.178:82/gslb/zbdq5.m3u8
+- ~CCTV-7 换线 http://39.135.129.162/PLTV/88888888/224/ -> http://69.30.245.50/live/cctv7.m3u8
+- ~CCTV-8 换线 http://39.135.129.164/PLTV/88888888/224/ -> http://69.30.245.50/live/cctv8.m3u8
+- ~CCTV-9 换线 http://39.135.129.163/hwottcdn.ln.chinam -> http://192.151.150.154/live/cctv9hd.m3u8
+- ~CCTV-10 换线 http://39.135.129.165/hwottcdn.ln.chinam -> http://38.75.136.137:98/gslb/dsdqbv/cctv
+- ~CCTV-10 换线 http://39.135.129.164/PLTV/88888888/224/ -> http://74.91.26.218:82/live/cctv10hd.m3u
+- ~CCTV-12 换线 http://204.12.221.218:8181/3m1080p/cctv1 -> http://38.75.136.137:98/gslb/dsdqpub/cct
+- ~CCTV-12 换线 http://39.135.129.163/hwottcdn.ln.chinam -> http://74.91.26.218:82/live/cctv12hd.m3u
+- ~CCTV-13 换线 http://129.226.107.225/zycfcdn.gdwlcloud -> http://120.76.248.139/live/bfgd/42000000
+- ~CCTV-14 换线 http://39.135.129.163/hwottcdn.ln.chinam -> http://74.91.26.218:82/live/cctv14hd.m3u
+- ~CCTV-14 换线 http://39.135.129.162/PLTV/88888888/224/ -> http://63.141.230.178:82/gslb/zbdq5.m3u8
+- ~CCTV-17 换线 http://39.135.129.165/hwottcdn.ln.chinam -> http://38.75.136.137:98/gslb/dsdqbv/cctv
+- ~广东卫视 换线 http://39.134.115.163:8080/PLTV/88888910 -> http://120.76.248.139/live/bfgd/42000000
+- ~浙江卫视 换线 http://39.135.129.165/hwottcdn.ln.chinam -> http://107.150.60.122/live/zjwshd.m3u8
+- ~浙江卫视 换线 http://39.135.129.167/hwottcdn.ln.chinam -> http://38.75.136.137:98/gslb/dsdqpub/zjw
+- ~湖南卫视 换线 http://39.135.129.167/hwottcdn.ln.chinam -> http://107.150.60.122/live/hnwshd.m3u8
+- ~湖南卫视 换线 http://39.135.129.163/hwottcdn.ln.chinam -> http://74.91.26.218:82/live/hnwshd.m3u8
+- ~湖南卫视 换线 http://39.135.129.165/hwottcdn.ln.chinam -> http://63.141.230.178:82/gslb/zbdq5.m3u8
+- ~北京卫视 换线 http://39.135.129.167/hwottcdn.ln.chinam -> http://107.150.60.122/live/bjwshd.m3u8
+- ~北京卫视 换线 http://39.135.129.162/hwottcdn.ln.chinam -> http://38.75.136.137:98/gslb/dsdqbv/bjws
+- ~北京卫视 换线 http://39.135.129.163/hwottcdn.ln.chinam -> http://120.76.248.139/live/bfgd/42000000
+- ~湖北卫视 换线 http://117.148.179.37/PLTV/88888888/224/ -> http://63.141.230.178:82/gslb/zbdq5.m3u8
+- ~湖北卫视 换线 http://39.135.129.165/hwottcdn.ln.chinam -> http://120.76.248.139/live/bfgd/42000001
+- ~安徽卫视 换线 http://39.135.129.165/hwottcdn.ln.chinam -> http://63.141.230.178:82/gslb/zbdq5.m3u8
+- ~安徽卫视 换线 http://39.135.129.164/PLTV/88888888/224/ -> http://198.204.228.26/live/ahwshd.m3u8
+- ~重庆卫视 换线 http://39.134.115.163:8080/PLTV/88888910 -> http://107.150.60.122/live/cqwshd.m3u8
+- ~东方卫视 换线 http://39.135.129.167/hwottcdn.ln.chinam -> http://63.141.230.178:82/gslb/zbdq5.m3u8
+- ~东方卫视 换线 http://39.134.66.66/PLTV/88888888/224/32 -> http://107.150.60.122/live/dfwshd.m3u8
+- ~东南卫视 换线 http://39.134.115.163:8080/PLTV/88888910 -> http://120.76.248.139/live/bfgd/42000004
+- ~甘肃卫视 换线 http://39.134.39.39/PLTV/88888888/224/32 -> http://120.76.248.139/live/bfgd/42000001
+- ~贵州卫视 换线 http://116.199.5.51:8114/00000000/index. -> http://38.75.136.137:98/gslb/dsdqpub/gzw
+- ~河北卫视 换线 http://jxgz1.jilu8.cn/PLTV/88888888/224/ -> http://38.75.136.137:98/gslb/dsdqpub/hew
+- ~河北卫视 换线 http://204.12.221.218:8181/3m1080p/hews. -> http://120.76.248.139/live/bfgd/42000001
+- ~河北卫视 换线 http://116.199.5.51:8114/00000000/index. -> https://event.pull.hebtv.com/live/live10
+- ~吉林卫视 换线 http://39.135.129.164/PLTV/88888888/224/ -> http://221.7.175.154:8445/tsfile/live/10
+- ~江苏卫视 换线 http://39.135.129.162/PLTV/88888888/224/ -> http://107.150.60.122/live/jswshd.m3u8
+- ~江苏卫视 换线 http://39.135.129.167/hwottcdn.ln.chinam -> http://38.75.136.137:98/gslb/dsdqbv/jsws
+- ~江西卫视 换线 http://39.134.115.163:8080/PLTV/88888910 -> http://112.27.5.218:9901/tsfile/live/faa
+- ~辽宁卫视 换线 http://39.135.129.167/hwottcdn.ln.chinam -> http://107.150.60.122/live/lnwshd.m3u8
+- ~辽宁卫视 换线 http://39.135.129.163/hwottcdn.ln.chinam -> http://38.75.136.137:98/gslb/dsdqpub/lnw
+- ~山东卫视 换线 http://39.135.129.165/hwottcdn.ln.chinam -> http://107.150.60.122/live/sdwshd.m3u8
+- ~山东卫视 换线 http://39.135.129.164/PLTV/88888888/224/ -> http://38.75.136.137:98/gslb/dsdqpub/sdw
+- ~山东卫视 换线 http://39.134.115.163:8080/PLTV/88888910 -> http://198.204.228.26/live/sdwshd.m3u8
+- ~四川卫视 换线 https://live.264788.xyz/channel/sichuanw -> http://63.141.230.178:82/gslb/zbdq5.m3u8
+- ~四川卫视 换线 http://39.135.129.165/hwottcdn.ln.chinam -> http://38.75.136.137:98/gslb/dsdqpub/scw
+- ~深圳卫视 换线 http://39.135.129.167/hwottcdn.ln.chinam -> http://63.141.230.178:82/gslb/zbdq5.m3u8
+- ~深圳卫视 换线 http://39.135.129.166/PLTV/88888888/224/ -> http://38.75.136.137:98/gslb/dsdqpub/szw
+- ~深圳卫视 换线 http://39.134.39.39/PLTV/88888888/224/32 -> http://120.76.248.139/live/bfgd/42000001
+- ~天津卫视 换线 http://39.135.129.163/hwottcdn.ln.chinam -> http://38.75.136.137:98/gslb/dsdqpub/tjw
+- ~西藏卫视 换线 https://live.264788.xyz/channel/xizangwe -> http://120.76.248.139/live/bfgd/42000001
+- ~新疆卫视 换线 https://live.264788.xyz/channel/xinjiang -> http://198.204.228.26/live/xjws.m3u8
+- ~云南卫视 换线 http://129.226.107.225/zycfcdn.gdwlcloud -> http://120.76.248.139/live/bfgd/42000004
+- ~广东体育 换线 http://r.jdshipin.com/LiYdg -> http://php.jdshipin.com/PLTV/iptv.php?id
+- ~广州综合 换线 http://116.199.5.51:8114/00000000/index. -> http://r.jdshipin.com/iR6Gq
 
-## 守护规则
+## 仍不足2源的频道（客观无更多可用源）
 
-- 每频道至少 2 条可用源、最多 4 条
-- 优先 4K/FHD/1080p 线路（group-title 标注 `· 4K` / `· FHD`）
-- 同 host 去重，保证多线路来自不同源站
-- **换而不删**：探测失败的线路尝试换 URL，换不到也保留原线路（防美国探测误判删除中国可用线路）
-- 无可用源时保留原线路，绝不删频道；TVBox 同名频道多线路自动切换
+- 浙江教育
+- 湖州文化娱乐
+- 浙江经视
+- 青田电视台
+- 象山新闻综合
+- 缙云新闻综合
+- 绍兴电视台公共
+- 海宁新闻综合
+- 普陀电视台
+- 普陀新闻综合
+- 文成新闻综合
+- 数码时代
+- 东阳影视生活
+- 重庆新闻
+- 苏州4k
+- 镇江二套社会民生
+- 朝阳新闻综合
+- 辽宁教育青少
+- 乐至综合
+- 井研综合
+- 剑阁综合
+- 荥经综合
+- 青川综合
+- 福建新闻
+- 福建经济
+- 梨园
+- 嘉峪关综合
+- 天祝综合
+- 张掖新闻综合
+- 永昌综合
+- 渭源新闻
+- 白银综合
+- 秦安综合
+- 西峰综合
+- 太谷新闻综合
+- 汾西综合
+- 广德生活
+- 七台河新闻综合
+- 音乐现场
+- 闯关东
 
-> 说明：GitHub Actions 每天 08:00/20:00（北京）运行 check_channels.py，刷新备源池 + 探测 + 换线/补线，并把每次变更写入本报告。
+> 守护规则：每频道至少 2 条可用源、最多 4 条；优先 4K/FHD；
+> 换而不删：探测失败的线路尝试换URL，换不到也保留原线（防美国误判删除中国可用线）；
+> 同 host 去重保证源站多样性；TVBox 多线路自动切换。
