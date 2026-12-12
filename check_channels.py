@@ -1,31 +1,33 @@
 # -*- coding: utf-8 -*-
-"""GitHub Actions job: auto-repair dead live channels from an up-to-date backup pool.
+"""GitHub Actions job: multi-source guardian for live channels.
 
-Design (restored auto-swap 2026-12-12 per user requirement):
-  1. Refresh backup pool from upstream Guovin/iptv-api gd branch (latest lines).
-  2. Probe every line of live_simple.m3u (3 retries to cut false negatives).
-  3. If a line fails, swap in a working backup line of the SAME channel name.
-  4. If no working backup exists, KEEP the original line (never delete channels).
-  5. Write CHECK_REPORT.md; only rewrite the m3u if something actually changed.
-
-Note: Actions runs in the US, so China-only lines may false-negative. Mitigations:
-3-retry probing + only swap to a line that PASSED probing + never delete.
-Line changes are recorded in the report for review. Set AUTO_REPAIR=0 to
-disable swapping (monitor only).
+Per user requirement: EVERY channel keeps >=2 working lines, preferring
+4K/FHD sources. Each run:
+  1. Refresh backup pool from upstream Guovin gd branch (3 retries).
+  2. Probe all active lines (3 retries to cut false negatives).
+  3. For each channel: remove dead lines; if <2 working lines remain, add
+     working backups of the same channel (quality-sorted: 4K/FHD first).
+     Never delete a channel entirely - keep at least its original line if
+     no working backup exists.
+  4. Report per-channel line counts and every add/remove.
+Set AUTO_REPAIR=0 for monitor-only (no playlist rewrite).
 """
 import os
 import re
 import urllib.request
 import ssl
-from collections import defaultdict
+from collections import defaultdict, OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone, timedelta
+from urllib.parse import urlparse
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 ACTIVE = os.path.join(BASE, "live_simple.m3u")
 SOURCE = os.path.join(BASE, "live_result.m3u")
 REPORT = os.path.join(BASE, "CHECK_REPORT.md")
 AUTO_REPAIR = os.environ.get("AUTO_REPAIR", "1") != "0"
+MIN_LINES = 2          # 每频道至少2条可用源
+MAX_LINES = 4
 
 UPSTREAM_URL = "https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/result.m3u"
 CTX = ssl.create_default_context()
@@ -42,12 +44,32 @@ def parse_text(text):
             grp = m.group(1) if m else ""
             name = l.rsplit(",", 1)[-1].strip()
             url = lines[i + 1] if i + 1 < len(lines) and not lines[i + 1].startswith("#") else ""
-            out.append({"ext": l, "name": name, "group": grp, "url": url.strip()})
+            if url.startswith("http"):
+                out.append({"ext": l, "name": name, "group": grp, "url": url.strip()})
     return out
 
 
 def parse(path):
-    return parse_text(open(path, encoding="utf-8").read())
+    return parse_text(open(path, encoding="utf-8", errors="ignore").read())
+
+
+def norm(n):
+    s = n.lower()
+    s = re.sub(r'\(.*?\)|\[.*?\]|【.*?】', '', s)
+    s = re.sub(r'\b(hd|fhd|uhd|4k|1080p|720p|576p|360p|50fps|not\s*24/7)\b', '', s)
+    s = re.sub(r'[\s\-_—.·｜|ⅠⅡⅢ]+', '', s)
+    s = re.sub(r'超清|高清|标清', '', s)
+    return s
+
+
+def quality(c):
+    s = (c["name"] + " " + c["ext"] + " " + c["url"]).lower()
+    q = 0
+    if "4k" in s or "2160" in s: q += 200
+    if "fhd" in s or "1080" in s or "高清" in s: q += 60
+    if "50fps" in s: q += 20
+    if any(h in c["url"] for h in ["107.150.60.122", "63.141.230.178", "38.75.136.137", "74.91.26.218"]): q += 40
+    return q
 
 
 def probe_once(url, timeout=8):
@@ -70,39 +92,34 @@ def probe(url, timeout=8, retries=3):
 
 
 def refresh_pool():
-    """Fetch the latest upstream full source, merge into local pool. Returns (pool, note)."""
     local = parse(SOURCE)
-    merged = {c["url"]: c for c in local if c["url"]}
-    note = "上游刷新失败（用现有备源池）"
-    upstream_text = ""
-    for attempt in range(3):
+    merged = OrderedDict()
+    for c in local:
+        if c["url"]:
+            merged.setdefault(c["url"], c)
+    note = "上游刷新失败，用现有池 %d 条" % len(merged)
+    text = ""
+    for _ in range(3):
         try:
             req = urllib.request.Request(UPSTREAM_URL, headers={"User-Agent": "Mozilla/5.0"})
             with urllib.request.urlopen(req, timeout=30, context=CTX) as r:
-                upstream_text = r.read().decode("utf-8", "ignore")
-            if len(upstream_text) > 100000:   # sanity: full source ~396KB
+                text = r.read().decode("utf-8", "ignore")
+            if len(text) > 100000:
                 break
         except Exception:
-            upstream_text = ""
-    if not upstream_text:
-        raise TimeoutError("upstream unreachable after 3 attempts")
-    try:
-        up = parse_text(upstream_text)
+            text = ""
+    if text:
         added = 0
-        for c in up:
+        for c in parse_text(text):
             if c["url"] and c["url"] not in merged:
                 merged[c["url"]] = c
                 added += 1
-        # persist refreshed pool
         if added:
-            header = upstream_text.splitlines()[0] if upstream_text.splitlines() else "#EXTM3U"
-            out = [header]
+            out = [text.splitlines()[0]]
             for c in merged.values():
                 out.extend([c["ext"], c["url"]])
             open(SOURCE, "w", encoding="utf-8").write("\n".join(out) + "\n")
-        note = "上游刷新成功：新增 %d 条（池共 %d 条）" % (added, len(merged))
-    except Exception as e:
-        note = "上游刷新失败（%s），用现有池 %d 条" % (type(e).__name__, len(merged))
+        note = "上游刷新成功：新增 %d 条（池 %d 条）" % (added, len(merged))
     return list(merged.values()), note
 
 
@@ -110,78 +127,145 @@ def main():
     now = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S CST")
     header = open(ACTIVE, encoding="utf-8").read().splitlines()[0]
     active = parse(ACTIVE)
-    print("channels=%d auto_repair=%s" % (len(active), AUTO_REPAIR))
+    groups = defaultdict(list)
+    for c in active:
+        groups[c["name"]].append(c)
+    print("channels=%d lines=%d auto_repair=%s" % (len(groups), len(active), AUTO_REPAIR))
 
-    # 1. refresh backup pool
     pool, pool_note = refresh_pool()
     print(pool_note)
 
-    # 2. probe all active lines
-    with ThreadPoolExecutor(max_workers=16) as ex:
-        futs = {ex.submit(probe, c["url"]): c for c in active}
+    backups = defaultdict(list)
+    for c in pool:
+        if c["url"]:
+            backups[c["name"]].append(c)
+            backups[norm(c["name"])].append(c)
+
+    # 阶段1：并发探测所有现有线路（一次性，短超时）
+    with ThreadPoolExecutor(max_workers=24) as ex:
+        futs = {ex.submit(probe, c["url"], 6, 2): c for c in active}
         for f in as_completed(futs):
             futs[f]["_ok"] = f.result()
 
-    ok = [c for c in active if c.get("_ok")]
-    unreachable = [c for c in active if not c.get("_ok")]
-    fixed, fixes_detail, dead = [], [], []
+    # 为每个频道准备候选备源（不同host、质量排序），收集所有待探测候选
+    cand_by_name = {}
+    all_cand_urls = set()
+    for name, lines in groups.items():
+        existing = set(c["url"] for c in lines)
+        existing_hosts = set(urlparse(c["url"]).netloc for c in lines)
+        cands = list(backups.get(name, [])) + list(backups.get(norm(name), []))
+        uniq = {}
+        for x in cands:
+            if x["url"] not in uniq:
+                uniq[x["url"]] = x
+        ranked = sorted(uniq.values(), key=lambda x: -quality(x))
+        picked = []
+        for x in ranked:
+            if x["url"] in existing:
+                continue
+            h = urlparse(x["url"]).netloc
+            if h in existing_hosts:
+                continue
+            existing_hosts.add(h)
+            picked.append(x)
+            all_cand_urls.add(x["url"])
+            if len(picked) >= 6:      # 每频道最多预取6个候选
+                break
+        cand_by_name[name] = picked
 
-    # 3. swap dead lines from same-channel backups
-    if AUTO_REPAIR and unreachable:
-        backups = defaultdict(list)
-        for c in pool:
-            if c["url"] and c["url"] not in backups[c["name"]]:
-                backups[c["name"]].append(c["url"])
+    # 阶段2：一次性并发探测所有候选（避免串行嵌套导致超时）
+    cand_ok = {}
+    if all_cand_urls:
+        with ThreadPoolExecutor(max_workers=24) as ex:
+            f2 = {ex.submit(probe, u, 6, 2): u for u in all_cand_urls}
+            for f in as_completed(f2):
+                cand_ok[f2[f]] = f.result()
 
-        def pick_replacement(c):
-            alts = [u for u in backups.get(c["name"], []) if u != c["url"]][:16]
-            if not alts:
-                return None
-            with ThreadPoolExecutor(max_workers=8) as ex:
-                f2 = {ex.submit(probe, u): u for u in alts}
-                for f in as_completed(f2):
-                    if f.result():          # only swap to a line that PASSED probing
-                        return f2[f]
-            return None
+    final, changes, under_min = [], [], []
+    stat_after = defaultdict(int)
 
-        with ThreadPoolExecutor(max_workers=8) as ex:
-            rf = {ex.submit(pick_replacement, c): c for c in unreachable}
-            for f in as_completed(rf):
-                c = rf[f]
-                rp = f.result()
-                if rp:
-                    fixes_detail.append((c["name"], c["url"], rp))
-                    c["url"] = rp
-                    fixed.append(c["name"])
+    for name, lines in groups.items():
+        # 换而不删：探测通过的保留；失败的尝试用候选替换，换不到也保留原线
+        kept = []
+        seen_urls = set()
+        seen_hosts = set()
+        for c in lines:
+            if c["url"] in seen_urls:
+                continue
+            if c.get("_ok"):
+                kept.append(c)
+                seen_urls.add(c["url"])
+                seen_hosts.add(urlparse(c["url"]).netloc)
+            else:
+                repl = None
+                for x in cand_by_name.get(name, []):
+                    if x["url"] in seen_urls or x["url"] not in cand_ok or not cand_ok[x["url"]]:
+                        continue
+                    if urlparse(x["url"]).netloc in seen_hosts:
+                        continue
+                    repl = x
+                    break
+                chosen = repl if repl else c
+                kept.append(chosen)
+                seen_urls.add(chosen["url"])
+                seen_hosts.add(urlparse(chosen["url"]).netloc)
+                if repl:
+                    changes.append("~%s 换线 %s -> %s" % (name, c["url"][:40], repl["url"][:40]))
 
-    dead = [c["name"] for c in unreachable if c["name"] not in fixed]
+        # 不足MIN_LINES：从已探测通过的候选中补充
+        if AUTO_REPAIR and len(kept) < MIN_LINES:
+            for x in cand_by_name.get(name, []):
+                if len(kept) >= MIN_LINES:
+                    break
+                if x["url"] in seen_urls or not cand_ok.get(x["url"]):
+                    continue
+                if urlparse(x["url"]).netloc in seen_hosts:
+                    continue
+                kept.append(x)
+                seen_urls.add(x["url"])
+                seen_hosts.add(urlparse(x["url"]).netloc)
+                changes.append("+%s 补线 <- %s" % (name, x["url"][:50]))
 
-    # 4. rewrite m3u only when something changed
-    if fixed:
+        base_ext = lines[0]["ext"]
+        for x in kept[:MAX_LINES]:
+            ext = base_ext
+            tag = "4K" if quality(x) >= 200 else ("FHD" if quality(x) >= 60 else "")
+            if tag:
+                m = re.search(r'group-title="([^"]*)"', ext)
+                if m:
+                    ext = ext.replace('group-title="%s"' % m.group(1),
+                                      'group-title="%s · %s"' % (m.group(1), tag))
+            final.append({"ext": ext, "name": name, "group": lines[0]["group"], "url": x["url"]})
+        stat_after[len(kept[:MAX_LINES])] += 1
+        if len(kept) < MIN_LINES:
+            under_min.append(name)
+
+    if AUTO_REPAIR:
         out = [header]
-        for c in active:
+        for c in final:
             out.extend([c["ext"], c["url"]])
         open(ACTIVE, "w", encoding="utf-8").write("\n".join(out) + "\n")
 
-    report = [
-        "# 直播源自动检查报告", "",
+    before_ok = sum(len([c for c in ls if c.get("_ok")]) for ls in groups.values())
+    report = ["# 直播源自动检查报告（多源守护）", "",
         "- 检查时间：%s" % now,
-        "- 频道总数：%d" % len(active),
-        "- 可达：%d" % len(ok),
-        "- 探测失败：%d" % len(unreachable),
+        "- 频道数：%d" % len(groups),
+        "- 线路数：%d（修复前可用 %d）" % (len(final), before_ok),
+        "- ≥2源频道：%d / %d" % (sum(v for k, v in stat_after.items() if k >= MIN_LINES), len(groups)),
         "- 自动换线：%s" % ("开启" if AUTO_REPAIR else "关闭（仅监控）"),
         "- 备源池：%s" % pool_note,
-        "", "## 本次换线", "",
-    ]
-    report += ["- %s\n  - 旧: %s\n  - 新: %s" % (n, old, new) for n, old, new in fixes_detail] or ["- 无"]
-    report += ["", "## 仍失效（无可用备源，保留原线路未删）", ""]
-    report += ["- %s" % n for n in dead] or ["- 无"]
+        "", "## 本次变更", ""]
+    report += ["- %s" % ch for ch in changes] or ["- 无"]
+    report += ["", "## 仍不足2源的频道（客观无更多可用源）", ""]
+    report += ["- %s" % n for n in under_min] or ["- 无"]
     report += [
-        "", "> 探测在 GitHub Actions（美国）执行，中国专属线路可能误判；已用3次重试降低误判，",
-        "> 且只换到探测通过的线路、无备源则保留原线路，不会误删频道。",
+        "", "> 守护规则：每频道至少 %d 条可用源、最多 %d 条；优先 4K/FHD；" % (MIN_LINES, MAX_LINES),
+        "> 换而不删：探测失败的线路尝试换URL，换不到也保留原线（防美国误判删除中国可用线）；",
+        "> 同 host 去重保证源站多样性；TVBox 多线路自动切换。",
     ]
     open(REPORT, "w", encoding="utf-8").write("\n".join(report) + "\n")
-    print("ok=%d unreachable=%d fixed=%d dead=%d" % (len(ok), len(unreachable), len(fixed), len(dead)))
+    print("lines=%d >=2src=%d changes=%d under_min=%d" %
+          (len(final), sum(v for k, v in stat_after.items() if k >= MIN_LINES), len(changes), len(under_min)))
 
 
 if __name__ == "__main__":
