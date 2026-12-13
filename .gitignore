@@ -1,1 +1,4 @@
 __pycache__/
+core_frames/
+tmp_tibet/
+*.pyc
