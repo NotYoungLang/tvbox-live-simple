@@ -23,7 +23,7 @@ Multi-source TVBox live playlist for MiTV-ASTP0 (Xiaomi TV, Android 9).
    `srs.iyb983.cn`, `zby.130519.xyz`. (Source of truth: `验证报告.md` frame-by-frame logo check.)
    Note: normal channels DO insert shopping ads at certain times ("时段轮播") - unavoidable and not a
    bad source; what is removed are sources that are inherently ads / wrong channel / dead.
-4. **Weekly check** - GitHub Actions runs every Sunday 08:00 Beijing (UTC Sun 00:00), cron `0 0 * * 0`.
+4. **Daily check** - GitHub Actions runs twice daily at 08:00 and 20:00 Beijing (UTC 00:00/12:00), cron `0 0,12 * * *`.
 
 ## Upstream sources (active, for reference / direct link)
 These are actively maintained by others; you may add them as a second live source in TVBox:
