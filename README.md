@@ -7,7 +7,7 @@ Multi-source TVBox live playlist for MiTV-ASTP0 (Xiaomi TV, Android 9).
   as "线路1/2/3..." with automatic failover. CCTV/卫星频道 keep >=3 lines; quality tags (`· 4K` / `· FHD`).
 - `live_result.m3u` - backup pool (1551 unique lines, refreshed weekly from upstream).
 - `check_channels.py` - weekly guardian: refresh pool -> probe -> drop bad sources -> swap/add lines.
-- `CHECK_REPORT.md` / `REBUILD_REPORT.md` / `MULTISOURCE_REPORT.md` - reports.
+- `CHECK_REPORT.md` / `REBUILD_REPORT.md` / `MULTISOURCE_REPORT.md` / `台标核对报告-2026-12-13.md` - reports.
 - `验证报告.md` - manual logo/content verification report (2026-11-21).
 
 ## TVBox config address (live source)
@@ -51,3 +51,5 @@ Set `AUTO_REPAIR=0` for monitor-only. Manual trigger: Actions -> "Auto check liv
 - 2026-12-12: 141 channels (47 dead removed, 11 core CCTV rescued); multi-source build 381 lines.
 - 2026-12-13: bad-source blacklist removes 59 ad/relay/dead lines -> 122 channels / 322 lines;
   CCTV+卫星 >=3 lines; weekly check cadence; active upstream sources documented.
+- 2026-12-13 (logo check): frame-grabbed all 191 core lines, 84 frames captured; found & fixed 2 logo
+  mismatches (CCTV-4 -> CCTV-4K; 西藏卫视 -> 四川卫视 relay). Final 321 lines. See 台标核对报告.
