@@ -2,7 +2,7 @@ name: Auto check live channels
 
 on:
   schedule:
-    # Weekly: UTC Sunday 00:00 = Beijing Monday 08:00
+    # Weekly: UTC Sunday 00:00 = Beijing Sunday 08:00
     # User requested weekly cadence (was twice daily before 2026-12-13)
     - cron: '0 0 * * 0'
   workflow_dispatch:
