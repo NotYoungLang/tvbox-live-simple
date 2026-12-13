@@ -34,6 +34,9 @@ MAX_LINES = 4
 BAD_PATTERNS = [
     "264788", "cztv", "kwimgs", "[2409:", "129.226.107.225",
     "hualigs.cn", "navchina.cf", "srs.iyb983.cn", "zby.130519.xyz",
+    # 2026-12-13 台标核对发现的错配源（子串匹配）
+    "112.27.5.218",              # 标"西藏卫视"实播四川卫视台标
+    "cctv4k.m3u8?auth=testpub",  # 38.75 这条标CCTV-4实播CCTV-4K台标（真4K频道但错名）
 ]
 
 UPSTREAM_URL = "https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/result.m3u"
