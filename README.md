@@ -16,7 +16,8 @@ Multi-source TVBox live playlist for MiTV-ASTP0 (Xiaomi TV, Android 9).
 (raw.githubusercontent.com direct times out on this TV; gh-proxy prefix required. Bump `?v=` to bypass CDN cache.)
 
 ## Design (per user requirements)
-1. **CCTV + provincial satellite channels: >=3 lines each** (普通频道 >=2).
+1. **CCTV + provincial satellite channels: >=3 lines each** (普通频道 >=2). 52/53 core channels meet this;
+   only 海南卫视 has 2 (no stable 3rd public source). Real 4K: 湖南卫视 (verified).
 2. **4K/FHD preferred** - line priority: 4K/2160p > FHD/1080p > 50FPS > SD; quality shown in group-title.
 3. **Correctness / no ads** - bad-source domain blacklist removes known ad/relay/stale sources:
    `264788`, `cztv`, `kwimgs`, IPv6 `[2409:`, `129.226.107.225`, `hualigs.cn`, `navchina.cf`,
