@@ -33,7 +33,8 @@ MAX_LINES = 4
 # 已知坏源域名（广告/串台/非直播/停更/IPv6）——来自 2026-11-21 台标验证报告 + 2026-12-13 实测
 BAD_PATTERNS = [
     "264788", "cztv", "kwimgs", "[2409:", "129.226.107.225",
-    "hualigs.cn", "navchina.cf", "srs.iyb983.cn", "zby.130519.xyz",
+    "hualigs.cn", "navchina.cf", "zby.130519.xyz",
+    # 注：srs.iyb983.cn 经 2026-12-13 抓帧确认为延边卫视真实源（台标"延边卫视"），已移出黑名单
     # 2026-12-13 台标核对发现的错配源（子串匹配）
     "112.27.5.218",              # 标"西藏卫视"实播四川卫视台标
     "cctv4k.m3u8?auth=testpub",  # 38.75 这条标CCTV-4实播CCTV-4K台标（真4K频道但错名）
@@ -82,12 +83,14 @@ def is_core(name):
 
 
 def quality(c):
+    """清晰度优先：4K/2160 > 1080p/FHD/高清 > 720p/HD > 普通；稳定源加分。"""
     s = (c["name"] + " " + c["ext"] + " " + c["url"]).lower()
     q = 0
-    if "4k" in s or "2160" in s: q += 200
-    if "fhd" in s or "1080" in s or "高清" in s: q += 60
-    if "50fps" in s: q += 20
-    if any(h in c["url"] for h in ["107.150.60.122", "63.141.230.178", "38.75.136.137", "74.91.26.218"]): q += 40
+    if "4k" in s or "2160" in s or "uhd" in s: q += 200
+    if "1080" in s or "fhd" in s or "高清" in s: q += 90
+    elif "720" in s or " hd" in s or "(hd" in s: q += 40
+    if "50fps" in s: q += 10
+    if any(h in c["url"] for h in ["107.150.60.122", "63.141.230.178", "38.75.136.137", "74.91.26.218"]): q += 30
     return q
 
 
