@@ -26,8 +26,15 @@ ACTIVE = os.path.join(BASE, "live_simple.m3u")
 SOURCE = os.path.join(BASE, "live_result.m3u")
 REPORT = os.path.join(BASE, "CHECK_REPORT.md")
 AUTO_REPAIR = os.environ.get("AUTO_REPAIR", "1") != "0"
-MIN_LINES = 2          # 每频道至少2条可用源
+MIN_LINES = 2          # 普通频道至少2条
+CORE_MIN_LINES = 3     # CCTV/省级卫视至少3条（用户要求 >2）
 MAX_LINES = 4
+
+# 已知坏源域名（广告/串台/非直播/停更/IPv6）——来自 2026-11-21 台标验证报告 + 2026-12-13 实测
+BAD_PATTERNS = [
+    "264788", "cztv", "kwimgs", "[2409:", "129.226.107.225",
+    "hualigs.cn", "navchina.cf", "srs.iyb983.cn", "zby.130519.xyz",
+]
 
 UPSTREAM_URL = "https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/result.m3u"
 CTX = ssl.create_default_context()
@@ -60,6 +67,15 @@ def norm(n):
     s = re.sub(r'[\s\-_—.·｜|ⅠⅡⅢ]+', '', s)
     s = re.sub(r'超清|高清|标清', '', s)
     return s
+
+
+def is_bad(url):
+    u = url.lower()
+    return any(p in u for p in BAD_PATTERNS)
+
+
+def is_core(name):
+    return name.startswith("CCTV") or "卫视" in name
 
 
 def quality(c):
@@ -137,15 +153,21 @@ def main():
 
     backups = defaultdict(list)
     for c in pool:
-        if c["url"]:
+        if c["url"] and not is_bad(c["url"]):
             backups[c["name"]].append(c)
             backups[norm(c["name"])].append(c)
 
-    # 阶段1：并发探测所有现有线路（一次性，短超时）
+    # 阶段1：并发探测所有现有线路（坏源直接判死，不发请求）
+    for c in active:
+        c["_ok"] = False
+        c["_bad"] = is_bad(c["url"])
+    to_probe = [c for c in active if not c["_bad"]]
     with ThreadPoolExecutor(max_workers=24) as ex:
-        futs = {ex.submit(probe, c["url"], 6, 2): c for c in active}
+        futs = {ex.submit(probe, c["url"], 6, 2): c for c in to_probe}
         for f in as_completed(futs):
             futs[f]["_ok"] = f.result()
+    bad_count = sum(1 for c in active if c["_bad"])
+    print("bad-source lines skipped=%d" % bad_count)
 
     # 为每个频道准备候选备源（不同host、质量排序），收集所有待探测候选
     cand_by_name = {}
@@ -185,13 +207,17 @@ def main():
     stat_after = defaultdict(int)
 
     for name, lines in groups.items():
-        # 换而不删：探测通过的保留；失败的尝试用候选替换，换不到也保留原线
+        need = CORE_MIN_LINES if is_core(name) else MIN_LINES
+        # 坏源必剔除；普通探测失败换而不删（防美国误判）；通过的保留
         kept = []
         seen_urls = set()
         seen_hosts = set()
         for c in lines:
             if c["url"] in seen_urls:
                 continue
+            if c.get("_bad"):
+                changes.append("-x %s 剔除坏源 %s" % (name, c["url"][:45]))
+                continue                      # 坏源直接删，不保留
             if c.get("_ok"):
                 kept.append(c)
                 seen_urls.add(c["url"])
@@ -212,10 +238,10 @@ def main():
                 if repl:
                     changes.append("~%s 换线 %s -> %s" % (name, c["url"][:40], repl["url"][:40]))
 
-        # 不足MIN_LINES：从已探测通过的候选中补充
-        if AUTO_REPAIR and len(kept) < MIN_LINES:
+        # 不足need条：从已探测通过的候选中补充
+        if AUTO_REPAIR and len(kept) < need:
             for x in cand_by_name.get(name, []):
-                if len(kept) >= MIN_LINES:
+                if len(kept) >= need:
                     break
                 if x["url"] in seen_urls or not cand_ok.get(x["url"]):
                     continue
@@ -237,8 +263,8 @@ def main():
                                       'group-title="%s · %s"' % (m.group(1), tag))
             final.append({"ext": ext, "name": name, "group": lines[0]["group"], "url": x["url"]})
         stat_after[len(kept[:MAX_LINES])] += 1
-        if len(kept) < MIN_LINES:
-            under_min.append(name)
+        if len(kept) < need:
+            under_min.append("%s (%d/%d)" % (name, len(kept), need))
 
     if AUTO_REPAIR:
         out = [header]
@@ -247,20 +273,25 @@ def main():
         open(ACTIVE, "w", encoding="utf-8").write("\n".join(out) + "\n")
 
     before_ok = sum(len([c for c in ls if c.get("_ok")]) for ls in groups.values())
-    report = ["# 直播源自动检查报告（多源守护）", "",
+    core_groups = [n for n in groups if is_core(n)]
+    report = ["# 直播源自动检查报告（多源守护 · 每周）", "",
         "- 检查时间：%s" % now,
-        "- 频道数：%d" % len(groups),
+        "- 频道数：%d（CCTV+卫视核心 %d 个）" % (len(groups), len(core_groups)),
         "- 线路数：%d（修复前可用 %d）" % (len(final), before_ok),
-        "- ≥2源频道：%d / %d" % (sum(v for k, v in stat_after.items() if k >= MIN_LINES), len(groups)),
+        "- 普通频道≥%d源：%d / %d" % (MIN_LINES, sum(v for k, v in stat_after.items() if k >= MIN_LINES), len(groups)),
+        "- 核心频道≥%d源：%d / %d" % (CORE_MIN_LINES,
+              sum(1 for n in core_groups if len([c for c in groups[n] if not is_bad(c["url"])]) >= CORE_MIN_LINES),
+              len(core_groups)),
+        "- 剔除坏源线路：%d 条" % sum(1 for ch in changes if ch.startswith("-x")),
         "- 自动换线：%s" % ("开启" if AUTO_REPAIR else "关闭（仅监控）"),
         "- 备源池：%s" % pool_note,
         "", "## 本次变更", ""]
     report += ["- %s" % ch for ch in changes] or ["- 无"]
-    report += ["", "## 仍不足2源的频道（客观无更多可用源）", ""]
+    report += ["", "## 仍不足源的频道（客观无更多可用源）", ""]
     report += ["- %s" % n for n in under_min] or ["- 无"]
     report += [
-        "", "> 守护规则：每频道至少 %d 条可用源、最多 %d 条；优先 4K/FHD；" % (MIN_LINES, MAX_LINES),
-        "> 换而不删：探测失败的线路尝试换URL，换不到也保留原线（防美国误判删除中国可用线）；",
+        "", "> 守护规则：核心频道(CCTV/卫视)≥%d 条、普通≥%d 条、最多 %d 条；优先 4K/FHD；" % (CORE_MIN_LINES, MIN_LINES, MAX_LINES),
+        "> 坏源域名黑名单（广告/串台/停更/IPv6）直接剔除；普通探测失败换而不删（防美国误判）；",
         "> 同 host 去重保证源站多样性；TVBox 多线路自动切换。",
     ]
     open(REPORT, "w", encoding="utf-8").write("\n".join(report) + "\n")
