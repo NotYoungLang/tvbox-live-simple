@@ -29,6 +29,7 @@ AUTO_REPAIR = os.environ.get("AUTO_REPAIR", "1") != "0"
 MIN_LINES = 2          # 普通频道至少2条
 CORE_MIN_LINES = 3     # CCTV/省级卫视至少3条（用户要求 >2）
 MAX_LINES = 4
+CCTV_QUALITY_FLOOR = 90  # 央视必须 1080p+（quality() 中 FHD/1080p 得 90+，4K 200+）
 
 # 已知坏源域名（广告/串台/非直播/停更/IPv6）——来自 2026-11-21 台标验证报告 + 2026-12-13 实测
 BAD_PATTERNS = [
@@ -37,7 +38,8 @@ BAD_PATTERNS = [
     # 注：srs.iyb983.cn 经 2026-12-13 抓帧确认为延边卫视真实源（台标"延边卫视"），已移出黑名单
     # 2026-12-13 台标核对发现的错配源（子串匹配）
     "112.27.5.218",              # 标"西藏卫视"实播四川卫视台标
-    "cctv4k.m3u8?auth=testpub",  # 38.75 这条标CCTV-4实播CCTV-4K台标（真4K频道但错名）
+    "cctv4k",                   # 38.75/104.152 等 cctv4k 线路实播 CCTV-4K 台标（错配到 CCTV-4）
+    "event.pull.hebtv.com",      # 2026-12-17 实测为 TVU 测试卡（非央视频道）
 ]
 
 UPSTREAM_URL = "https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/result.m3u"
@@ -80,6 +82,10 @@ def is_bad(url):
 
 def is_core(name):
     return name.startswith("CCTV") or "卫视" in name
+
+
+def is_cctv(name):
+    return name.startswith("CCTV")
 
 
 def quality(c):
@@ -191,6 +197,8 @@ def main():
         for x in ranked:
             if x["url"] in existing:
                 continue
+            if is_cctv(name) and quality(x) < CCTV_QUALITY_FLOOR:
+                continue             # 央视只接受 1080p+/4K 候选
             h = urlparse(x["url"]).netloc
             if h in existing_hosts:
                 continue
@@ -224,11 +232,14 @@ def main():
             if c.get("_bad"):
                 changes.append("-x %s 剔除坏源 %s" % (name, c["url"][:45]))
                 continue                      # 坏源直接删，不保留
-            if c.get("_ok"):
+            low_q = is_cctv(name) and quality(c) < CCTV_QUALITY_FLOOR
+            if c.get("_ok") and not low_q:
                 kept.append(c)
                 seen_urls.add(c["url"])
                 seen_hosts.add(urlparse(c["url"]).netloc)
             else:
+                if low_q:
+                    changes.append("!%s 央视画质<1080p 尝试换线 %s" % (name, c["url"][:40]))
                 repl = None
                 for x in cand_by_name.get(name, []):
                     if x["url"] in seen_urls or x["url"] not in cand_ok or not cand_ok[x["url"]]:
@@ -261,7 +272,7 @@ def main():
         base_ext = lines[0]["ext"]
         for x in kept[:MAX_LINES]:
             ext = base_ext
-            tag = "4K" if quality(x) >= 200 else ("FHD" if quality(x) >= 60 else "")
+            tag = "4K" if quality(x) >= 200 else ("FHD" if quality(x) >= 90 else "")
             if tag:
                 m = re.search(r'group-title="([^"]*)"', ext)
                 if m:
@@ -280,7 +291,7 @@ def main():
 
     before_ok = sum(len([c for c in ls if c.get("_ok")]) for ls in groups.values())
     core_groups = [n for n in groups if is_core(n)]
-    report = ["# 直播源自动检查报告（多源守护 · 每周）", "",
+    report = ["# 直播源自动检查报告（多源守护 · 每天两次）", "",
         "- 检查时间：%s" % now,
         "- 频道数：%d（CCTV+卫视核心 %d 个）" % (len(groups), len(core_groups)),
         "- 线路数：%d（修复前可用 %d）" % (len(final), before_ok),
@@ -288,6 +299,9 @@ def main():
         "- 核心频道≥%d源：%d / %d" % (CORE_MIN_LINES,
               sum(1 for n in core_groups if len([c for c in groups[n] if not is_bad(c["url"])]) >= CORE_MIN_LINES),
               len(core_groups)),
+        "- 央视必须1080p+（FHD）线路：%d / %d 条 CCTV 线路达标" % (
+              sum(1 for n in groups if is_cctv(n) for c in groups[n] if quality(c) >= CCTV_QUALITY_FLOOR),
+              sum(len(groups[n]) for n in groups if is_cctv(n))),
         "- 剔除坏源线路：%d 条" % sum(1 for ch in changes if ch.startswith("-x")),
         "- 自动换线：%s" % ("开启" if AUTO_REPAIR else "关闭（仅监控）"),
         "- 备源池：%s" % pool_note,
@@ -296,8 +310,9 @@ def main():
     report += ["", "## 仍不足源的频道（客观无更多可用源）", ""]
     report += ["- %s" % n for n in under_min] or ["- 无"]
     report += [
-        "", "> 守护规则：核心频道(CCTV/卫视)≥%d 条、普通≥%d 条、最多 %d 条；优先 4K/FHD；" % (CORE_MIN_LINES, MIN_LINES, MAX_LINES),
-        "> 坏源域名黑名单（广告/串台/停更/IPv6）直接剔除；普通探测失败换而不删（防美国误判）；",
+        "", "> 守护规则：核心频道(CCTV/卫视)≥%d 条、普通≥%d 条、最多 %d 条；优先 4K > 1080p(FHD) > 其他；" % (CORE_MIN_LINES, MIN_LINES, MAX_LINES),
+        "> 央视(CCTV)所有线路必须 1080p+（quality≥%d，FHD/4K），不足则换线/补线；" % CCTV_QUALITY_FLOOR,
+        "> 坏源域名黑名单（广告/串台/停更/IPv6/测试卡）直接剔除；普通探测失败换而不删（防美国误判）；",
         "> 同 host 去重保证源站多样性；TVBox 多线路自动切换。",
     ]
     open(REPORT, "w", encoding="utf-8").write("\n".join(report) + "\n")
