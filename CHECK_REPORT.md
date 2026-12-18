@@ -1,56 +1,18 @@
 # 直播源自动检查报告（多源守护 · 每天两次）
 
-- 检查时间：2026-12-18 01:52:03 CST
+- 检查时间：2026-12-18 12:57:02 CST
 - 频道数：122（CCTV+卫视核心 53 个）
-- 线路数：326（修复前可用 232）
+- 线路数：326（修复前可用 266）
 - 普通频道≥2源：90 / 122
-- 核心频道≥3源：51 / 53
-- 央视必须1080p+（FHD）线路：67 / 67 条 CCTV 线路达标
+- 核心频道≥3源：52 / 53
+- 央视必须1080p+（FHD）线路：68 / 68 条 CCTV 线路达标
 - 剔除坏源线路：0 条
 - 自动换线：开启
 - 备源池：上游刷新成功：新增 0 条（池 1630 条）
 
 ## 本次变更
 
-- +CCTV-14 补线 <- http://204.12.221.218:8181/3m1080p/cctv14.m3u8
-- ~广东卫视 换线 http://39.134.115.163:8080/PLTV/88888910 -> http://120.76.248.139/live/bfgd/42000000
-- ~浙江卫视 换线 http://39.135.129.165/hwottcdn.ln.chinam -> http://107.150.60.122/live/zjwshd.m3u8
-- ~浙江卫视 换线 http://39.135.129.167/hwottcdn.ln.chinam -> http://38.75.136.137:98/gslb/dsdqpub/zjw
-- ~湖南卫视 换线 http://39.135.129.167/hwottcdn.ln.chinam -> http://107.150.60.122/live/hnwshd.m3u8
-- ~湖南卫视 换线 http://39.135.129.163/hwottcdn.ln.chinam -> http://74.91.26.218:82/live/hnwshd.m3u8
-- ~湖南卫视 换线 http://39.135.129.165/hwottcdn.ln.chinam -> http://63.141.230.178:82/gslb/zbdq5.m3u8
-- ~北京卫视 换线 http://39.135.129.167/hwottcdn.ln.chinam -> http://107.150.60.122/live/bjwshd.m3u8
-- ~北京卫视 换线 http://39.135.129.162/hwottcdn.ln.chinam -> http://38.75.136.137:98/gslb/dsdqbv/bjws
-- ~北京卫视 换线 http://39.135.129.163/hwottcdn.ln.chinam -> http://120.76.248.139/live/bfgd/42000000
-- ~湖北卫视 换线 http://117.148.179.37/PLTV/88888888/224/ -> http://63.141.230.178:82/gslb/zbdq5.m3u8
-- ~湖北卫视 换线 http://39.135.129.165/hwottcdn.ln.chinam -> http://120.76.248.139/live/bfgd/42000001
-- ~安徽卫视 换线 http://39.135.129.165/hwottcdn.ln.chinam -> http://63.141.230.178:82/gslb/zbdq5.m3u8
-- ~安徽卫视 换线 http://39.135.129.164/PLTV/88888888/224/ -> http://198.204.228.26/live/ahwshd.m3u8
-- ~重庆卫视 换线 http://39.134.115.163:8080/PLTV/88888910 -> http://107.150.60.122/live/cqwshd.m3u8
-- ~东方卫视 换线 http://39.135.129.167/hwottcdn.ln.chinam -> http://63.141.230.178:82/gslb/zbdq5.m3u8
-- ~东方卫视 换线 http://39.134.66.66/PLTV/88888888/224/32 -> http://107.150.60.122/live/dfwshd.m3u8
-- ~东南卫视 换线 http://39.134.115.163:8080/PLTV/88888910 -> http://120.76.248.139/live/bfgd/42000004
-- ~甘肃卫视 换线 http://39.134.39.39/PLTV/88888888/224/32 -> http://120.76.248.139/live/bfgd/42000001
-- ~贵州卫视 换线 http://116.199.5.51:8114/00000000/index. -> http://38.75.136.137:98/gslb/dsdqpub/gzw
-- ~河北卫视 换线 http://jxgz1.jilu8.cn/PLTV/88888888/224/ -> http://38.75.136.137:98/gslb/dsdqpub/hew
-- ~河北卫视 换线 http://204.12.221.218:8181/3m1080p/hews. -> http://120.76.248.139/live/bfgd/42000001
-- ~吉林卫视 换线 http://39.135.129.164/PLTV/88888888/224/ -> http://221.7.175.154:8445/tsfile/live/10
-- ~江苏卫视 换线 http://39.135.129.162/PLTV/88888888/224/ -> http://107.150.60.122/live/jswshd.m3u8
-- ~江苏卫视 换线 http://39.135.129.167/hwottcdn.ln.chinam -> http://38.75.136.137:98/gslb/dsdqbv/jsws
-- ~辽宁卫视 换线 http://39.135.129.167/hwottcdn.ln.chinam -> http://107.150.60.122/live/lnwshd.m3u8
-- ~辽宁卫视 换线 http://39.135.129.163/hwottcdn.ln.chinam -> http://38.75.136.137:98/gslb/dsdqpub/lnw
-- ~山东卫视 换线 http://39.135.129.165/hwottcdn.ln.chinam -> http://107.150.60.122/live/sdwshd.m3u8
-- ~山东卫视 换线 http://39.135.129.164/PLTV/88888888/224/ -> http://38.75.136.137:98/gslb/dsdqpub/sdw
-- ~山东卫视 换线 http://39.134.115.163:8080/PLTV/88888910 -> http://198.204.228.26/live/sdwshd.m3u8
-- ~四川卫视 换线 http://39.135.129.165/hwottcdn.ln.chinam -> http://63.141.230.178:82/gslb/zbdq5.m3u8
-- ~四川卫视 换线 http://116.199.5.51:8114/00000000/index. -> http://38.75.136.137:98/gslb/dsdqpub/scw
-- ~深圳卫视 换线 http://39.135.129.167/hwottcdn.ln.chinam -> http://63.141.230.178:82/gslb/zbdq5.m3u8
-- ~深圳卫视 换线 http://39.135.129.166/PLTV/88888888/224/ -> http://38.75.136.137:98/gslb/dsdqpub/szw
-- ~深圳卫视 换线 http://39.134.39.39/PLTV/88888888/224/32 -> http://120.76.248.139/live/bfgd/42000001
-- ~天津卫视 换线 http://39.135.129.163/hwottcdn.ln.chinam -> http://38.75.136.137:98/gslb/dsdqpub/tjw
-- ~广东体育 换线 http://cdn2.163189.xyz/live/gdty/stream. -> http://php.jdshipin.com/PLTV/iptv.php?id
-- ~广州综合 换线 http://116.199.5.51:8114/00000000/index. -> http://r.jdshipin.com/iR6Gq
-- ~延边卫视 换线 http://live.ybtvyun.com/video/s10016-7e5 -> https://srs.iyb983.cn:443/video/CYS/inde
+- 无
 
 ## 仍不足源的频道（客观无更多可用源）
 
