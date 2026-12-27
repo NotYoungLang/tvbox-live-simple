@@ -1,323 +1,264 @@
-# -*- coding: utf-8 -*-
-"""GitHub Actions job: multi-source guardian for live channels.
-
-Per user requirement: EVERY channel keeps >=2 working lines, preferring
-4K/FHD sources. Each run:
-  1. Refresh backup pool from upstream Guovin gd branch (3 retries).
-  2. Probe all active lines (3 retries to cut false negatives).
-  3. For each channel: remove dead lines; if <2 working lines remain, add
-     working backups of the same channel (quality-sorted: 4K/FHD first).
-     Never delete a channel entirely - keep at least its original line if
-     no working backup exists.
-  4. Report per-channel line counts and every add/remove.
-Set AUTO_REPAIR=0 for monitor-only (no playlist rewrite).
-"""
-import os
-import re
-import urllib.request
-import ssl
-from collections import defaultdict, OrderedDict
+"""Build and verify a multi-source live playlist. Run beside live_simple.m3u."""
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone, timedelta
-from urllib.parse import urlparse
+from dataclasses import replace
+from datetime import datetime
+import os
+from pathlib import Path
+import re
+import threading
 
-BASE = os.path.dirname(os.path.abspath(__file__))
-ACTIVE = os.path.join(BASE, "live_simple.m3u")
-SOURCE = os.path.join(BASE, "live_result.m3u")
-REPORT = os.path.join(BASE, "CHECK_REPORT.md")
-AUTO_REPAIR = os.environ.get("AUTO_REPAIR", "1") != "0"
-MIN_LINES = 2          # 普通频道至少2条
-CORE_MIN_LINES = 3     # CCTV/省级卫视至少3条（用户要求 >2）
+from live_probe import FFMPEG, Result, host, probe
+from playlist import CST, bad, core, group_by_name, guide_for, key, parse, pool_for, render
+
+ROOT = Path(__file__).resolve().parent
 MAX_LINES = 4
-CCTV_QUALITY_FLOOR = 90  # 央视必须 1080p+（quality() 中 FHD/1080p 得 90+，4K 200+）
-
-# 已知坏源域名（广告/串台/非直播/停更/IPv6）——来自 2026-11-21 台标验证报告 + 2026-12-13 实测
-BAD_PATTERNS = [
-    "264788", "cztv", "kwimgs", "[2409:", "129.226.107.225",
-    "hualigs.cn", "navchina.cf", "zby.130519.xyz",
-    # 注：srs.iyb983.cn 经 2026-12-13 抓帧确认为延边卫视真实源（台标"延边卫视"），已移出黑名单
-    # 2026-12-13 台标核对发现的错配源（子串匹配）
-    "112.27.5.218",              # 标"西藏卫视"实播四川卫视台标
-    "cctv4k",                   # 38.75/104.152 等 cctv4k 线路实播 CCTV-4K 台标（错配到 CCTV-4）
-    "event.pull.hebtv.com",      # 2026-12-17 实测为 TVU 测试卡（非央视频道）
-]
-
-UPSTREAM_URL = "https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/result.m3u"
-CTX = ssl.create_default_context()
-CTX.check_hostname = False
-CTX.verify_mode = ssl.CERT_NONE
 
 
-def parse_text(text):
-    lines = text.splitlines()
-    out = []
-    for i, l in enumerate(lines):
-        if l.startswith("#EXTINF"):
-            m = re.search(r'group-title="([^"]*)"', l)
-            grp = m.group(1) if m else ""
-            name = l.rsplit(",", 1)[-1].strip()
-            url = lines[i + 1] if i + 1 < len(lines) and not lines[i + 1].startswith("#") else ""
-            if url.startswith("http"):
-                out.append({"ext": l, "name": name, "group": grp, "url": url.strip()})
-    return out
+def target(name):
+    return 3 if core(name) else 2
 
 
-def parse(path):
-    return parse_text(open(path, encoding="utf-8", errors="ignore").read())
+def verified(name, result):
+    return result.fhd if name.startswith("CCTV") else bool(result.size)
 
 
-def norm(n):
-    s = n.lower()
-    s = re.sub(r'\(.*?\)|\[.*?\]|【.*?】', '', s)
-    s = re.sub(r'\b(hd|fhd|uhd|4k|1080p|720p|576p|360p|50fps|not\s*24/7)\b', '', s)
-    s = re.sub(r'[\s\-_—.·｜|ⅠⅡⅢ]+', '', s)
-    s = re.sub(r'超清|高清|标清', '', s)
-    return s
+def order(name, result):
+    if verified(name, result):
+        return 4 if result.label == "4K" else 3 if result.fhd else 2
+    return int(result.manifest)
 
 
-def is_bad(url):
-    u = url.lower()
-    return any(p in u for p in BAD_PATTERNS)
+def measure(jobs, workers=10):
+    # Probe a canonical URL only once even if it is listed under multiple names.
+    locks = defaultdict(lambda: threading.BoundedSemaphore(2))
+
+    def check(url):
+        with locks[host(url)]:
+            return probe(url, measure="音乐" not in jobs[url])
+
+    results = {}
+    with ThreadPoolExecutor(workers) as executor:
+        tasks = {executor.submit(check, url): url for url in jobs if not bad(url)}
+        for task in as_completed(tasks):
+            results[tasks[task]] = task.result()
+    return results
 
 
-def is_core(name):
-    return name.startswith("CCTV") or "卫视" in name
-
-
-def is_cctv(name):
-    return name.startswith("CCTV")
-
-
-def quality(c):
-    """清晰度优先：4K/2160 > 1080p/FHD/高清 > 720p/HD > 普通；稳定源加分。"""
-    s = (c["name"] + " " + c["ext"] + " " + c["url"]).lower()
-    q = 0
-    if "4k" in s or "2160" in s or "uhd" in s: q += 200
-    if "1080" in s or "fhd" in s or "高清" in s: q += 90
-    elif "720" in s or " hd" in s or "(hd" in s: q += 40
-    if "50fps" in s: q += 10
-    if any(h in c["url"] for h in ["107.150.60.122", "63.141.230.178", "38.75.136.137", "74.91.26.218"]): q += 30
-    return q
-
-
-def probe_once(url, timeout=8):
-    if not url.startswith("http"):
-        return False
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}, method="GET")
-        with urllib.request.urlopen(req, timeout=timeout, context=CTX) as r:
-            head = r.read(4096).decode("utf-8", "ignore")
-            return "#EXTM3U" in head[:64] or "#EXTINF" in head
-    except Exception:
-        return False
-
-
-def probe(url, timeout=8, retries=3):
-    for _ in range(retries):
-        if probe_once(url, timeout):
-            return True
-    return False
-
-
-def refresh_pool():
-    local = parse(SOURCE)
-    merged = OrderedDict()
-    for c in local:
-        if c["url"]:
-            merged.setdefault(c["url"], c)
-    note = "上游刷新失败，用现有池 %d 条" % len(merged)
-    text = ""
-    for _ in range(3):
-        try:
-            req = urllib.request.Request(UPSTREAM_URL, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=30, context=CTX) as r:
-                text = r.read().decode("utf-8", "ignore")
-            if len(text) > 100000:
-                break
-        except Exception:
-            text = ""
-    if text:
-        added = 0
-        for c in parse_text(text):
-            if c["url"] and c["url"] not in merged:
-                merged[c["url"]] = c
-                added += 1
-        if added:
-            out = [text.splitlines()[0]]
-            for c in merged.values():
-                out.extend([c["ext"], c["url"]])
-            open(SOURCE, "w", encoding="utf-8").write("\n".join(out) + "\n")
-        note = "上游刷新成功：新增 %d 条（池 %d 条）" % (added, len(merged))
-    return list(merged.values()), note
-
-
-def main():
-    now = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S CST")
-    header = open(ACTIVE, encoding="utf-8").read().splitlines()[0]
-    active = parse(ACTIVE)
-    groups = defaultdict(list)
-    for c in active:
-        groups[c["name"]].append(c)
-    print("channels=%d lines=%d auto_repair=%s" % (len(groups), len(active), AUTO_REPAIR))
-
-    pool, pool_note = refresh_pool()
-    print(pool_note)
-
-    backups = defaultdict(list)
-    for c in pool:
-        if c["url"] and not is_bad(c["url"]):
-            backups[c["name"]].append(c)
-            backups[norm(c["name"])].append(c)
-
-    # 阶段1：并发探测所有现有线路（坏源直接判死，不发请求）
-    for c in active:
-        c["_ok"] = False
-        c["_bad"] = is_bad(c["url"])
-    to_probe = [c for c in active if not c["_bad"]]
-    with ThreadPoolExecutor(max_workers=24) as ex:
-        futs = {ex.submit(probe, c["url"], 6, 2): c for c in to_probe}
-        for f in as_completed(futs):
-            futs[f]["_ok"] = f.result()
-    bad_count = sum(1 for c in active if c["_bad"])
-    print("bad-source lines skipped=%d" % bad_count)
-
-    # 为每个频道准备候选备源（不同host、质量排序），收集所有待探测候选
-    cand_by_name = {}
-    all_cand_urls = set()
+def candidates(groups, pool, fresh, results):
+    indexed = defaultdict(list)
+    for row in pool:
+        indexed[key(row.name)].append(row.url)
+    chosen = {}
     for name, lines in groups.items():
-        existing = set(c["url"] for c in lines)
-        existing_hosts = set(urlparse(c["url"]).netloc for c in lines)
-        cands = list(backups.get(name, [])) + list(backups.get(norm(name), []))
-        uniq = {}
-        for x in cands:
-            if x["url"] not in uniq:
-                uniq[x["url"]] = x
-        ranked = sorted(uniq.values(), key=lambda x: -quality(x))
-        picked = []
-        for x in ranked:
-            if x["url"] in existing:
+        good_hosts = {host(x.url) for x in lines if verified(name, results.get(x.url, Result()))}
+        enough = len(good_hosts) >= target(name)
+        if enough and len(good_hosts) == len(lines):
+            continue
+        existing = {x.url for x in lines}
+        options = list(dict.fromkeys(fresh.get(name, []) + indexed[key(name)]))
+        ranked = sorted(options, key=lambda url: host(url) in good_hosts)
+        counts = Counter()
+        batch = []
+        for url in ranked:
+            if url in existing or bad(url) or counts[host(url)] >= 2:
                 continue
-            if is_cctv(name) and quality(x) < CCTV_QUALITY_FLOOR:
-                continue             # 央视只接受 1080p+/4K 候选
-            h = urlparse(x["url"]).netloc
-            if h in existing_hosts:
-                continue
-            existing_hosts.add(h)
-            picked.append(x)
-            all_cand_urls.add(x["url"])
-            if len(picked) >= 6:      # 每频道最多预取6个候选
+            batch.append(url)
+            counts[host(url)] += 1
+            if len(batch) >= (10 if core(name) else 5):
                 break
-        cand_by_name[name] = picked
+        chosen[name] = batch
+    return chosen
 
-    # 阶段2：一次性并发探测所有候选（避免串行嵌套导致超时）
-    cand_ok = {}
-    if all_cand_urls:
-        with ThreadPoolExecutor(max_workers=24) as ex:
-            f2 = {ex.submit(probe, u, 6, 2): u for u in all_cand_urls}
-            for f in as_completed(f2):
-                cand_ok[f2[f]] = f.result()
 
-    final, changes, under_min = [], [], []
-    stat_after = defaultdict(int)
-
-    for name, lines in groups.items():
-        need = CORE_MIN_LINES if is_core(name) else MIN_LINES
-        # 坏源必剔除；普通探测失败换而不删（防美国误判）；通过的保留
-        kept = []
-        seen_urls = set()
-        seen_hosts = set()
-        for c in lines:
-            if c["url"] in seen_urls:
-                continue
-            if c.get("_bad"):
-                changes.append("-x %s 剔除坏源 %s" % (name, c["url"][:45]))
-                continue                      # 坏源直接删，不保留
-            low_q = is_cctv(name) and quality(c) < CCTV_QUALITY_FLOOR
-            if c.get("_ok") and not low_q:
-                kept.append(c)
-                seen_urls.add(c["url"])
-                seen_hosts.add(urlparse(c["url"]).netloc)
+def choose(name, lines, extras, results):
+    """Admit only measured replacements. Keep unconfirmed originals as last resort."""
+    original = {x.url: x for x in lines}
+    valid, unconfirmed, low = [], [], []
+    for url in dict.fromkeys([*original, *extras]):
+        if bad(url):
+            continue
+        result = results.get(url, Result())
+        if verified(name, result):
+            valid.append(url)
+        elif url in original:
+            if result.size and name.startswith("CCTV"):
+                low.append(url)
             else:
-                if low_q:
-                    changes.append("!%s 央视画质<1080p 尝试换线 %s" % (name, c["url"][:40]))
-                repl = None
-                for x in cand_by_name.get(name, []):
-                    if x["url"] in seen_urls or x["url"] not in cand_ok or not cand_ok[x["url"]]:
-                        continue
-                    if urlparse(x["url"]).netloc in seen_hosts:
-                        continue
-                    repl = x
-                    break
-                chosen = repl if repl else c
-                kept.append(chosen)
-                seen_urls.add(chosen["url"])
-                seen_hosts.add(urlparse(chosen["url"]).netloc)
-                if repl:
-                    changes.append("~%s 换线 %s -> %s" % (name, c["url"][:40], repl["url"][:40]))
+                unconfirmed.append(url)
 
-        # 不足need条：从已探测通过的候选中补充
-        if AUTO_REPAIR and len(kept) < need:
-            for x in cand_by_name.get(name, []):
-                if len(kept) >= need:
-                    break
-                if x["url"] in seen_urls or not cand_ok.get(x["url"]):
-                    continue
-                if urlparse(x["url"]).netloc in seen_hosts:
-                    continue
-                kept.append(x)
-                seen_urls.add(x["url"])
-                seen_hosts.add(urlparse(x["url"]).netloc)
-                changes.append("+%s 补线 <- %s" % (name, x["url"][:50]))
+    # Best measured line per host. A backup on the same host is not redundancy.
+    selected = []
+    seen = set()
+    limit = min(MAX_LINES, max(target(name), len(original)))
+    for batch in (valid, unconfirmed):
+        for url in sorted(batch, key=lambda u: -order(name, results.get(u, Result()))):
+            if host(url) not in seen and len(selected) < limit:
+                selected.append(url)
+                seen.add(host(url))
+    if not selected and low:
+        # Never silently certify the last, substandard line or drop the channel.
+        selected.append(max(low, key=lambda u: results[u].size))
+    if not selected:
+        raise ValueError(f"{name} 没有安全的可保留线路，取消发布")
+    return [replace(lines[0], url=url) for url in selected]
 
-        base_ext = lines[0]["ext"]
-        for x in kept[:MAX_LINES]:
-            ext = base_ext
-            tag = "4K" if quality(x) >= 200 else ("FHD" if quality(x) >= 90 else "")
-            if tag:
-                m = re.search(r'group-title="([^"]*)"', ext)
-                if m:
-                    ext = ext.replace('group-title="%s"' % m.group(1),
-                                      'group-title="%s · %s"' % (m.group(1), tag))
-            final.append({"ext": ext, "name": name, "group": lines[0]["group"], "url": x["url"]})
-        stat_after[len(kept[:MAX_LINES])] += 1
-        if len(kept) < need:
-            under_min.append("%s (%d/%d)" % (name, len(kept), need))
 
-    if AUTO_REPAIR:
-        out = [header]
-        for c in final:
-            out.extend([c["ext"], c["url"]])
-        open(ACTIVE, "w", encoding="utf-8").write("\n".join(out) + "\n")
+def assemble(groups, options, results):
+    rows = []
+    for name, lines in groups.items():
+        rows.extend(choose(name, lines, options.get(name, []), results))
+    # A shared URL can be an alias. Remove it only where a verified, distinct
+    # alternative exists. Never drop the last entry or silently merge channels.
+    owners = defaultdict(set)
+    for x in rows:
+        owners[x.url].add(x.name)
+    independent = {x.name for x in rows if len(owners[x.url]) == 1
+                   and verified(x.name, results.get(x.url, Result()))}
+    return [x for x in rows if len(owners[x.url]) == 1 or x.name not in independent]
 
-    before_ok = sum(len([c for c in ls if c.get("_ok")]) for ls in groups.values())
-    core_groups = [n for n in groups if is_core(n)]
-    report = ["# 直播源自动检查报告（多源守护 · 每天两次）", "",
-        "- 检查时间：%s" % now,
-        "- 频道数：%d（CCTV+卫视核心 %d 个）" % (len(groups), len(core_groups)),
-        "- 线路数：%d（修复前可用 %d）" % (len(final), before_ok),
-        "- 普通频道≥%d源：%d / %d" % (MIN_LINES, sum(v for k, v in stat_after.items() if k >= MIN_LINES), len(groups)),
-        "- 核心频道≥%d源：%d / %d" % (CORE_MIN_LINES,
-              sum(1 for n in core_groups if len([c for c in groups[n] if not is_bad(c["url"])]) >= CORE_MIN_LINES),
-              len(core_groups)),
-        "- 央视必须1080p+（FHD）线路：%d / %d 条 CCTV 线路达标" % (
-              sum(1 for n in groups if is_cctv(n) for c in groups[n] if quality(c) >= CCTV_QUALITY_FLOOR),
-              sum(len(groups[n]) for n in groups if is_cctv(n))),
-        "- 剔除坏源线路：%d 条" % sum(1 for ch in changes if ch.startswith("-x")),
-        "- 自动换线：%s" % ("开启" if AUTO_REPAIR else "关闭（仅监控）"),
-        "- 备源池：%s" % pool_note,
-        "", "## 本次变更", ""]
-    report += ["- %s" % ch for ch in changes] or ["- 无"]
-    report += ["", "## 仍不足源的频道（客观无更多可用源）", ""]
-    report += ["- %s" % n for n in under_min] or ["- 无"]
-    report += [
-        "", "> 守护规则：核心频道(CCTV/卫视)≥%d 条、普通≥%d 条、最多 %d 条；优先 4K > 1080p(FHD) > 其他；" % (CORE_MIN_LINES, MIN_LINES, MAX_LINES),
-        "> 央视(CCTV)所有线路必须 1080p+（quality≥%d，FHD/4K），不足则换线/补线；" % CCTV_QUALITY_FLOOR,
-        "> 坏源域名黑名单（广告/串台/停更/IPv6/测试卡）直接剔除；普通探测失败换而不删（防美国误判）；",
-        "> 同 host 去重保证源站多样性；TVBox 多线路自动切换。",
-    ]
-    open(REPORT, "w", encoding="utf-8").write("\n".join(report) + "\n")
-    print("lines=%d >=2src=%d changes=%d under_min=%d" %
-          (len(final), sum(v for k, v in stat_after.items() if k >= MIN_LINES), len(changes), len(under_min)))
+
+def summarize(rows, results):
+    groups = group_by_name(rows)
+    by_name = {}
+    for name, lines in groups.items():
+        states = [results.get(x.url, Result()) for x in lines]
+        by_name[name] = (len(lines), sum(r.manifest for r in states),
+                         sum(bool(r.size) for r in states),
+                         len({host(x.url) for x, r in zip(lines, states) if verified(name, r)}))
+    return by_name
+
+
+def report(old, final, results, notes, now, apply, epg):
+    groups, output = group_by_name(old), group_by_name(final)
+    stats = summarize(final, results)
+    cctv = [r for r in final if r.name.startswith("CCTV")]
+    passed = sum(results.get(r.url, Result()).fhd for r in cctv)
+    lines = ["# 直播源检查报告", "", now.strftime("%Y-%m-%d %H:%M 北京时间") +
+             (" · 自动修复" if apply else " · 仅监控，未改写任何列表"), "",
+             f"- {len(stats)} 个频道，{len(final)} 条线路。清单通过 {sum(v[1] for v in stats.values())} 条，"
+             f"视频解码通过 {sum(v[2] for v in stats.values())} 条。",
+             f"- 央视实测达到 1920×1080 或更高的线路为 {passed} / {len(cctv)} 条。",
+             f"- 未读到有效清单的频道为 {sum(v[1] == 0 for v in stats.values())} 个。",
+             f"- 节目单使用 {epg}", ""]
+    for is_core, title, need in [(True, "核心", 3), (False, "普通", 2)]:
+        subset = [v for name, v in stats.items() if core(name) == is_core]
+        lines.append(f"- {title}频道中有 {sum(v[3] >= need for v in subset)} / {len(subset)} 个"
+                     f"达到 {need} 个通过验证的不同主机。")
+    unresolved = [n for n in stats if not stats[n][1]]
+    if unresolved:
+        lines += ["", "未取得有效媒体清单的频道有 " + "、".join(unresolved) + "。原线路保留待复测。"]
+    lines.extend(["", "## 数据源", ""] + ["- " + n for n in notes])
+    lines += ["", "## 列表变更", ""]
+    start = len(lines)
+    for name, prev in groups.items():
+        before, after = [x.url for x in prev], [x.url for x in output[name]]
+        if before == after:
+            continue
+        added = set(after) - set(before)
+        removed = len(before) - len(set(after) & set(before))
+        if not added and not removed:
+            lines.append(f"- {name} 调整顺序")
+        else:
+            lines.append(f"- {name} 新增 {len(added)} 条，移出 {removed} 条")
+    if len(lines) == start:
+        lines.append("- 无线路变更")
+    lines += ["", "## 逐频道结果", "",
+              "按发布列表的顺序记录。核心频道需 3 个不同主机，普通频道需 2 个。"
+              "央视仅统计达到 1920×1080 的视频，其他频道按视频解码成功统计。"
+              "清单通过只代表读到了媒体条目。未测或失败的旧线路可能因地区差异保留，不标画质。"
+              "分辨率来自一次视频采样，未自动核验台标或节目内容。", "",
+              "| 频道 | 线路 | 清单通过 | 解码 | 达标主机 | 各线路实测 |",
+              "|---|---:|---:|---:|---:|---|"]
+    for name in sorted(stats, key=lambda n: (stats[n][3] >= target(n), stats[n][3])):
+        values = []
+        for row in output[name]:
+            result = results.get(row.url, Result())
+            if result.size:
+                label = "%d×%d" % result.size
+                if name.startswith("CCTV") and not result.fhd:
+                    label += "（低于门槛）"
+            else:
+                label = ("清单通过，" if result.manifest else "") + (result.reason or "未通过")
+            values.append(label)
+        lines.append("| " + " | ".join([name, *map(str, stats[name]), "、".join(values)]) + " |")
+    return "\n".join(lines) + "\n"
+
+
+def save(root, name, text):
+    tmp = root / (name + ".tmp")
+    tmp.write_text(text, encoding="utf-8", newline="\n")
+    tmp.replace(root / name)
+
+
+def publish(root, old, pool, options, results, notes, epg, ids, now, apply):
+    groups = group_by_name(old)
+    final = assemble(groups, options, results) if apply else old
+    labels = {url: r.label for url, r in results.items() if r.label}
+    active = render(final, epg, ids, labels)
+    parsed = parse(active, strict=True)
+    if group_by_name(parsed).keys() != groups.keys() or len(parsed) != len(final):
+        raise ValueError("输出缺少频道或线路")
+    if apply:
+        if sum(bool(results.get(row.url, Result()).size) for row in final) < len(groups) // 2:
+            raise ValueError("解码大面积失败，保留上次发布版本")
+        if render(parsed, epg, ids, labels) != active:
+            raise ValueError("播放列表重复生成不一致")
+        saved = {(x.name, x.url): x for x in pool if not bad(x.url)}
+        previous = root / "CHECK_REPORT.md"
+        prior_text = previous.read_text(encoding="utf-8") if previous.exists() else ""
+        streak = re.search(r"连续 (\d+) 次未补充", prior_text)
+        prior_count = int(streak[1]) if streak else 0
+        initial = len(saved)
+        for name, urls in options.items():
+            for u in urls:
+                if not bad(u) and verified(name, results.get(u, Result())):
+                    saved.setdefault((name, u), replace(groups[name][0], url=u))
+        for x in final:
+            saved.setdefault((x.name, x.url), x)
+        added = len(saved) - initial
+        if added:
+            notes.append(f"备源池新增 {added} 条经解码验证的线路。")
+        else:
+            count = prior_count + 1
+            warning = "请复核上游是否仍有更新。" if count >= 6 else ""
+            notes.append(f"备源池连续 {count} 次未补充新线路。{warning}")
+        backup = render(saved.values(), epg, ids)
+        parse(backup, strict=True)
+        save(root, "live_result.m3u", backup)
+        save(root, "live_simple.m3u", active)
+    content = report(old, final, results, notes, now, apply, epg)
+    save(root, "CHECK_REPORT.md", content)
+    print("\n".join(content.splitlines()[:11]))
+
+
+def main(root=ROOT, apply=None):
+    if apply is None:
+        apply = os.environ.get("AUTO_REPAIR", "1") != "0"
+    if not FFMPEG:
+        raise RuntimeError("需要 FFmpeg，请安装或设置 FFMPEG 环境变量")
+    text = (root / "live_simple.m3u").read_text(encoding="utf-8-sig")
+    old = parse(text, strict=True)
+    groups = group_by_name(old)
+    stored = parse((root / "live_result.m3u").read_text(encoding="utf-8-sig"))
+    prev = re.search(r'x-tvg-url="([^"]+)"', text.splitlines()[0])
+    previous = prev[1] if prev else ""
+    now = datetime.now(CST)
+    pool, fresh, notes = pool_for(old, stored, now)
+    epg, ids, guide_notes = guide_for(old, now, previous)
+    jobs = {r.url: r.name for r in old}
+    results = measure(jobs)
+    retry = {u: n for u, n in jobs.items() if not bad(u) and
+             (not results[u].manifest or (core(n) and not results[u].size))}
+    for url, result in measure(retry, 5).items():
+        if result.manifest or not results[url].manifest:
+            results[url] = result
+    options = candidates(groups, pool, fresh, results) if apply else {}
+    jobs = {u: n for n, urls in options.items() for u in urls if u not in results}
+    results.update(measure(jobs))
+    if not apply:
+        epg = previous
+    publish(root, old, pool, options, results, notes + guide_notes, epg, ids, now, apply)
 
 
 if __name__ == "__main__":

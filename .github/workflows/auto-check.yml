@@ -2,39 +2,52 @@ name: Auto check live channels
 
 on:
   schedule:
-    # Daily at Beijing 08:00 and 20:00 (UTC 00:00 and 12:00)
     - cron: '0 0,12 * * *'
   workflow_dispatch:
+    inputs:
+      monitor_only:
+        description: Only check, do not publish changes
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
+concurrency:
+  group: live-playlist-main
+  cancel-in-progress: false
+
 jobs:
   check:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-
-      - name: Check channels and repair dead lines
-        run: python check_channels.py
-
-      - name: Commit changes if any
+      - name: Check dependencies and run offline tests
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          python -m unittest -v
+      - name: Check channels
+        env:
+          AUTO_REPAIR: ${{ inputs.monitor_only && '0' || '1' }}
+        run: |
+          python -u check_channels.py
+          cat CHECK_REPORT.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish verified results
+        if: ${{ !inputs.monitor_only }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add -A
-          if git diff --cached --quiet; then
-            echo "No changes to commit"
-            exit 0
-          fi
-          git commit -m "chore: auto-check channels $(date -u +%Y-%m-%d)"
-          # Rebase onto any concurrent commits (e.g. manual edits via API) before pushing
-          git pull --rebase origin main || { echo "rebase failed"; exit 1; }
-          git push
+          git add -- live_simple.m3u live_result.m3u CHECK_REPORT.md
+          git diff --cached --check
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "chore: check live channels $(date -u +%F)"
+          # Fail safely if main changed during probing. Never replay stale generated files.
+          git push origin HEAD:main
